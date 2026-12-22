@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timedelta
 
 WEBAPP_URL = "https://script.google.com/macros/s/AKfycbymDytZUmijx0gZhQBZpQU15Rf4V4YAA9o-hWTrVACsQyD_xgX_iYJ0nLm4Tgj592wy/exec"
-CACHE_FILE = "last_location.txt" 
+CACHE_FILE = "last_location.txt"
 
 LOCATION_MAP = {
     "ICR-AP-3F": "3층 신축동",
@@ -50,6 +50,21 @@ def update_history(history_list, new_val):
             history_list.pop(0)
     return history_list
 
+def parse_rssi(rssi_val):
+    try:
+        cleaned = str(rssi_val).replace("dBm", "").replace("dbm", "").strip()
+        return int(float(cleaned))
+    except (ValueError, TypeError):
+        return None
+
+def resolve_location(raw_loc, rssi_val):
+    base_loc = LOCATION_MAP.get(raw_loc, raw_loc)
+    if raw_loc == "ICR EX 2F":
+        rssi_num = parse_rssi(rssi_val)
+        if rssi_num is not None and rssi_num <= -60:
+            return "야적장 추정"
+    return base_loc
+
 @st.fragment(run_every=10)
 def render_monitor():
     saved_raw_data = "대기중,대기중,-|대기중,대기중,-"
@@ -93,9 +108,6 @@ def render_monitor():
         stand_time, stand_raw, stand_rssi = "알수없음", "알수없음", "-"
         sit_time, sit_raw, sit_rssi = "알수없음", "알수없음", "-"
 
-    stand_display = LOCATION_MAP.get(stand_raw, stand_raw)
-    sit_display = LOCATION_MAP.get(sit_raw, sit_raw)
-
     st.session_state.stand_rssi_history = update_history(st.session_state.stand_rssi_history, stand_rssi)
     st.session_state.sit_rssi_history = update_history(st.session_state.sit_rssi_history, sit_rssi)
 
@@ -115,7 +127,9 @@ def render_monitor():
 
     now = datetime.utcnow() + timedelta(hours=9)
 
-    def check_status(time_str, display_loc, rssi_val, trend_str):
+    def check_status(time_str, raw_loc, rssi_val, trend_str):
+        display_loc = resolve_location(raw_loc, rssi_val)
+
         if time_str in ["대기중", "알수없음"]:
             return f"# ⚪ **{display_loc}**\n> ⏳ 데이터 수신 대기 중..."
 
@@ -128,29 +142,25 @@ def render_monitor():
 
             pretty_time = dt.strftime("%y-%m-%d %H:%M:%S")
             diff = (now - dt).total_seconds()
+            rssi_num = parse_rssi(rssi_val)
 
-            if diff > 90:  
-                try:
-                    rssi_num = int(rssi_val)
+            if diff > 90:
+                if rssi_num is not None:
                     reason = "🔌 전원 OFF (시동 꺼짐 추정)" if rssi_num > -75 else "📡 통신 사각지대 (음영지역 진입)"
-                except:
+                else:
                     reason = "🚨 통신 끊김"
                 return f"# 🔴 **{display_loc}**\n### {reason}\n> 🕒 마지막 통신: `{pretty_time}`\n> 📉 전파 변화: {trend_str}"
             else:
-                try:
-                    rssi_num = int(rssi_val)
-                    if rssi_num <= -65:
-                        return f"# 🟢 **{display_loc}** <span style='font-size: 18px; font-weight: normal; color: #ff9900; vertical-align: middle;'>(⚠️신호약함)</span>\n> 🕒 실시간 갱신 중: `{pretty_time}`\n> 📉 전파 변화: {trend_str}"
-                except:
-                    pass
+                if rssi_num is not None and rssi_num <= -65:
+                    return f"# 🟢 **{display_loc}** <span style='font-size: 18px; font-weight: normal; color: #ff9900; vertical-align: middle;'>(⚠️신호약함)</span>\n> 🕒 실시간 갱신 중: `{pretty_time}`\n> 📉 전파 변화: {trend_str}"
                 return f"# 🟢 **{display_loc}**\n> 🕒 실시간 갱신 중: `{pretty_time}`\n> 📉 전파 변화: {trend_str}"
         except:
             return f"# ⚪ **{display_loc}**\n> ⏳ 시간 파악 중: `{time_str}`"
 
     col1, col2 = st.columns(2)
     with col1:
-        st.markdown(f"### 🧍 입식 지게차\n{check_status(stand_time, stand_display, stand_rssi, stand_trend)}", unsafe_allow_html=True)
+        st.markdown(f"### 🧍 입식 지게차\n{check_status(stand_time, stand_raw, stand_rssi, stand_trend)}", unsafe_allow_html=True)
     with col2:
-        st.markdown(f"### 💺 좌식 지게차\n{check_status(sit_time, sit_display, sit_rssi, sit_trend)}", unsafe_allow_html=True)
+        st.markdown(f"### 💺 좌식 지게차\n{check_status(sit_time, sit_raw, sit_rssi, sit_trend)}", unsafe_allow_html=True)
 
 render_monitor()
